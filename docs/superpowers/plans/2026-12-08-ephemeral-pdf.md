@@ -548,3 +548,12 @@ a cross-origin download exposes only an origin-only referrer, a single tab on
 that origin is matched. This uses no new permissions and no content scripts.
 `lib/tab-match.js` owns the matching rule, `lib/service.js` resolves the tab,
 and `tests/tab-match.test.js` plus the service tests cover it.
+
+## Amendment 2026-12-09: Viewer-tab trigger
+
+Deletion is no longer tied only to the originating page tab once a downloaded
+PDF is opened. Opening the file as a local `file://` tab records its viewer tab;
+deletion waits until the last viewer tab closes. If the PDF is never opened,
+the originating-tab rule above still applies. See
+[2026-12-09-viewer-tab-deletion.md](2026-12-09-viewer-tab-deletion.md) and the
+matching design for the approved behavior and tests.
