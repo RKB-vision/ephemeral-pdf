@@ -320,6 +320,25 @@ test('treats a missing file as already deleted', async () => {
   assert.deepEqual(await service.getState(), emptyState());
 });
 
+test('keeps deleting other PDFs when erasing one fails', async () => {
+  const { chrome, calls, service } = setup({
+    eraseError: (id) => (id === 5 ? new Error('erase failed') : null),
+  });
+
+  await chrome.downloads.onCreated.emit(pdfItem({ id: 5 }));
+  await chrome.downloads.onCreated.emit(pdfItem({ id: 6 }));
+  for (const id of [5, 6]) {
+    await chrome.downloads.onChanged.emit({ id, state: { current: 'complete' } });
+  }
+  await chrome.tabs.onRemoved.emit(7);
+  await service.flush();
+
+  assert.deepEqual(calls.removeFile, [5, 6]);
+  assert.deepEqual(calls.erase, [{ id: 5 }, { id: 6 }]);
+  assert.deepEqual(await service.getState(), emptyState());
+  assert.deepEqual(calls.badgeText.at(-1), { text: '' });
+});
+
 test('retains tracking on other removal errors', async () => {
   const { chrome, calls, service } = setup({ removeFileError: new Error('Access denied') });
 

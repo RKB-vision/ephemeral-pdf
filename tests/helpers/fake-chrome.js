@@ -47,6 +47,14 @@ export function createFakeChrome(options = {}) {
     },
     async erase(query) {
       calls.erase.push(query);
+      if (typeof options.eraseError === 'function') {
+        const error = options.eraseError(query.id);
+        if (error) {
+          throw error;
+        }
+      } else if (options.eraseError) {
+        throw options.eraseError;
+      }
     },
   };
 
