@@ -9,6 +9,7 @@ import {
   isPdfDownload,
   markComplete,
   markTabClosed,
+  markViewerLeft,
   markViewerOpened,
   normalizeState,
   removeDownload,
@@ -188,6 +189,24 @@ test('closing the originating tab is ignored while a viewer is open', () => {
   let state = trackDownload(emptyState(), pdfItem({ id: 1, tabId: 7 }), 100);
   state = markViewerOpened(state, 1, 99);
   assert.equal(markTabClosed(state, 7), state);
+});
+
+test('leaving a viewer marks the PDF when no viewers remain', () => {
+  let state = trackDownload(emptyState(), pdfItem({ id: 1, tabId: 7 }), 100);
+  state = markViewerOpened(state, 1, 99);
+  state = markViewerLeft(state, 1, 99);
+  assert.deepEqual(state.pdfs['1'].viewerTabIds, []);
+  assert.equal(state.pdfs['1'].deleteWhenComplete, true);
+  assert.equal(markViewerLeft(state, 1, 99), state);
+});
+
+test('leaving one viewer keeps other viewers and does not mark for deletion', () => {
+  let state = trackDownload(emptyState(), pdfItem({ id: 1, tabId: 7 }), 100);
+  state = markViewerOpened(state, 1, 99);
+  state = markViewerOpened(state, 1, 100);
+  state = markViewerLeft(state, 1, 99);
+  assert.deepEqual(state.pdfs['1'].viewerTabIds, [100]);
+  assert.equal(state.pdfs['1'].deleteWhenComplete, false);
 });
 
 test('entries without viewers keep the originating-tab rule', () => {

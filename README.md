@@ -17,6 +17,8 @@ built-in PDF viewer cannot reliably host extension scripts.
   open the downloaded PDF in Chrome, deletion waits until the last viewer tab
   for that file closes.
 - If you open the same PDF in several viewer tabs, all of them must close.
+  Navigating a viewer tab away from the PDF also counts as finishing, so the
+  file is deleted then.
 - Closing a relevant tab while a PDF is still downloading waits for the
   download to finish, then deletes it.
 - Cancelled and interrupted downloads are simply untracked.

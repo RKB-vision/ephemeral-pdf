@@ -480,6 +480,45 @@ test('ignores non-file URLs and unrelated paths', async () => {
   assert.equal(state.pdfs['1'].deleteWhenComplete, false);
 });
 
+test('deletes a PDF when its viewer tab navigates away', async () => {
+  const { chrome, calls, service } = setup({
+    storageData: { [STATE_KEY]: seedState() },
+  });
+
+  await emitViewer(chrome, 99);
+  await emitViewer(chrome, 99, 'https://news.example.com/');
+  await service.flush();
+
+  assert.deepEqual(calls.removeFile, [1]);
+  assert.deepEqual(calls.erase, [{ id: 1 }]);
+  assert.deepEqual(await service.getState(), emptyState());
+  assert.deepEqual(calls.badgeText.at(-1), { text: '' });
+});
+
+test('navigating a viewer to another tracked PDF switches the trigger', async () => {
+  let seeded = trackDownload(emptyState(), seededItem({ id: 1 }), 100);
+  seeded = trackDownload(
+    seeded,
+    seededItem({ id: 2, filename: '/Users/test/Downloads/second.pdf' }),
+    101,
+  );
+  seeded = markComplete(seeded, 1, '/Users/test/Downloads/report.pdf');
+  seeded = markComplete(seeded, 2, '/Users/test/Downloads/second.pdf');
+
+  const { chrome, calls, service } = setup({
+    storageData: { [STATE_KEY]: seeded },
+  });
+
+  await emitViewer(chrome, 99, FILE_URL);
+  await emitViewer(chrome, 99, 'file:///Users/test/Downloads/second.pdf');
+  await service.flush();
+
+  assert.deepEqual(calls.removeFile, [1]);
+  const state = await service.getState();
+  assert.equal(state.pdfs['2'].viewerTabIds[0], 99);
+  assert.equal(state.pdfs['2'].deleteWhenComplete, false);
+});
+
 test('a kept PDF is not associated with a later viewer tab', async () => {
   const { chrome, calls, service } = setup({
     storageData: { [STATE_KEY]: seedState() },
