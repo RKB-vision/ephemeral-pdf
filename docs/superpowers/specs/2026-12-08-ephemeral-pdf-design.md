@@ -23,7 +23,7 @@ explicitly keep any tracked PDF from the toolbar popup.
 - Reading or modifying PDF contents.
 - Cloud sync or cross-browser support.
 - An options page or allowlist of sites.
-- Tracking downloads that Chrome does not associate with a tab.
+- Tracking downloads whose initiating tab cannot be identified unambiguously.
 
 ## Anti-goals
 
@@ -88,8 +88,10 @@ One session-storage key, `ephemeralPdfState`, holds:
 ```
 
 The tab-to-download association is derived by filtering `pdfs` on `tabId`.
-Downloads are keyed by `downloadId` so duplicate downloads and multiple PDFs
-per tab are represented naturally.
+`tabId` is resolved when the download starts, because Chrome's downloads API
+does not report the initiating tab (see below). Downloads are keyed by
+`downloadId` so duplicate downloads and multiple PDFs per tab are represented
+naturally.
 
 ### Download tracking
 
@@ -97,10 +99,18 @@ per tab are represented naturally.
 
 - the MIME type is `application/pdf` (parameters ignored), or the filename
   ends in `.pdf` (case-insensitive), and
-- `tabId` is an integer greater than or equal to zero.
+- the download can be attributed to exactly one open tab.
 
-Items with no usable tab association are ignored. Guessing from the active tab
-could delete an unrelated file.
+Chrome's `downloads.DownloadItem` does not expose the initiating tab, and the
+permission set does not allow host permissions or content scripts that could
+recover it. The extension therefore uses `DownloadItem.referrer`: after
+normalizing away URL fragments, the download belongs to the single open tab
+whose `url` or `pendingUrl` equals that referrer. Cross-origin downloads are
+usually trimmed to an origin-only referrer; in that case a single tab on that
+origin is matched. A missing referrer, a non-http(s) referrer, no matching tab,
+or more than one matching tab (including several tabs on an origin-only
+referrer) means the download is ignored. Guessing from the active tab could
+delete an unrelated file.
 
 `downloads.onChanged` applies these transitions:
 
@@ -176,7 +186,8 @@ service worker keep one writer for state and badge updates.
 - **Tab closed mid-download:** mark for deletion, wait for `complete`, then
   delete.
 - **Several PDFs in one tab:** all are tracked and deleted together.
-- **Download with no tab ID:** ignored.
+- **Download with no unambiguous tab:** ignored (missing or non-web referrer,
+  no URL match, or several tabs matching the referrer).
 - **Manual history erase:** tracking entry is removed.
 - **File already moved or missing:** clear the history entry and log the
   missing file.

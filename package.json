@@ -5,6 +5,6 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "check": "node --check background.js && node --check popup.js && node --check lib/state.js && node --check lib/service.js && node --check lib/popup-view.js"
+    "check": "node --check background.js && node --check popup.js && node --check lib/state.js && node --check lib/service.js && node --check lib/popup-view.js && node --check lib/tab-match.js"
   }
 }

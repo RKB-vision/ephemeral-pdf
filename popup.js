@@ -72,8 +72,10 @@ async function keepDownload(downloadId, button) {
   }
 }
 
-function handleStorageChange(changes, areaName) {
-  if (areaName !== 'session' || !changes.ephemeralPdfState) {
+// `chrome.storage.session.onChanged` passes only the changes object; it does
+// not include an area name like the global `chrome.storage.onChanged` does.
+function handleStorageChange(changes) {
+  if (!changes.ephemeralPdfState) {
     return;
   }
 

@@ -32,6 +32,7 @@ export function createFakeChrome(options = {}) {
     badgeText: [],
     badgeColor: [],
     title: [],
+    tabsQuery: [],
   };
 
   const downloads = {
@@ -53,6 +54,10 @@ export function createFakeChrome(options = {}) {
     downloads,
     tabs: {
       onRemoved: createEvent(),
+      async query(query) {
+        calls.tabsQuery.push(query);
+        return options.tabs ?? [];
+      },
     },
     runtime: {
       onMessage: createEvent(),

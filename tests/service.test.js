@@ -6,20 +6,30 @@ import { emptyState, trackDownload } from '../lib/state.js';
 import { createFakeChrome } from './helpers/fake-chrome.js';
 
 const STATE_KEY = 'ephemeralPdfState';
+const PAGE_URL = 'https://example.com/page';
+const SECOND_PAGE_URL = 'https://example.com/other';
+const DEFAULT_TABS = [
+  { id: 7, url: PAGE_URL },
+  { id: 8, url: SECOND_PAGE_URL },
+];
 const silentLogger = { error() {} };
 
 function pdfItem(overrides = {}) {
   return {
     id: 1,
-    tabId: 7,
+    referrer: PAGE_URL,
     mime: 'application/pdf',
     filename: '/Users/test/Downloads/report.pdf',
     ...overrides,
   };
 }
 
+function seededItem(overrides = {}) {
+  return { ...pdfItem(overrides), tabId: 7 };
+}
+
 function setup(options = {}) {
-  const fake = createFakeChrome(options);
+  const fake = createFakeChrome({ tabs: options.tabs ?? DEFAULT_TABS, ...options });
   const service = createService(fake.chrome, {
     now: () => options.now ?? 100,
     logger: silentLogger,
@@ -54,10 +64,55 @@ test('tracks a PDF by MIME and by extension', async () => {
   assert.deepEqual(Object.keys(state.pdfs).sort(), ['1', '2']);
 });
 
-test('ignores a PDF with no tab', async () => {
+test('associates a download with the unique tab matching its referrer', async () => {
   const { chrome, service } = setup();
 
-  await chrome.downloads.onCreated.emit(pdfItem({ id: 4, tabId: -1 }));
+  await chrome.downloads.onCreated.emit(pdfItem({ id: 1 }));
+  await service.flush();
+
+  const state = await service.getState();
+  assert.equal(state.pdfs['1'].tabId, 7);
+});
+
+test('associates a cross-origin download when its origin names one tab', async () => {
+  const { chrome, service } = setup({ tabs: [{ id: 7, url: PAGE_URL }] });
+
+  await chrome.downloads.onCreated.emit(
+    pdfItem({ id: 1, referrer: 'https://example.com/', finalUrl: 'https://cdn.example.net/report.pdf' }),
+  );
+  await service.flush();
+
+  const state = await service.getState();
+  assert.equal(state.pdfs['1'].tabId, 7);
+});
+
+test('ignores a download whose referrer matches several tabs', async () => {
+  const { chrome, service } = setup({
+    tabs: [
+      { id: 7, url: PAGE_URL },
+      { id: 9, url: PAGE_URL },
+    ],
+  });
+
+  await chrome.downloads.onCreated.emit(pdfItem({ id: 1 }));
+  await service.flush();
+
+  assert.deepEqual(await service.getState(), emptyState());
+});
+
+test('ignores a raw tabId because Chrome does not provide one', async () => {
+  const { chrome, service } = setup();
+
+  await chrome.downloads.onCreated.emit(pdfItem({ id: 4, tabId: 7, referrer: '' }));
+  await service.flush();
+
+  assert.deepEqual(await service.getState(), emptyState());
+});
+
+test('ignores a PDF with no matching tab', async () => {
+  const { chrome, service } = setup();
+
+  await chrome.downloads.onCreated.emit(pdfItem({ id: 4, referrer: 'https://unmatched.example/' }));
   await service.flush();
 
   assert.deepEqual(await service.getState(), emptyState());
@@ -124,7 +179,7 @@ test('removes entries when history is erased', async () => {
 });
 
 test('restores state and badge after a service-worker restart', async () => {
-  const seeded = trackDownload(emptyState(), pdfItem({ id: 1 }), 100);
+  const seeded = trackDownload(emptyState(), seededItem({ id: 1 }), 100);
   const { calls, service } = setup({ storageData: { [STATE_KEY]: seeded } });
 
   await service.flush();
@@ -136,7 +191,7 @@ test('restores state and badge after a service-worker restart', async () => {
 test('caps the badge at 99+', async () => {
   let seeded = emptyState();
   for (let id = 0; id < 100; id += 1) {
-    seeded = trackDownload(seeded, pdfItem({ id }), id);
+    seeded = trackDownload(seeded, seededItem({ id }), id);
   }
 
   const { calls, service } = setup({ storageData: { [STATE_KEY]: seeded } });
@@ -148,7 +203,7 @@ test('caps the badge at 99+', async () => {
 test('deletes a completed PDF when its tab closes', async () => {
   const { chrome, calls, service } = setup();
 
-  await chrome.downloads.onCreated.emit(pdfItem({ id: 1, tabId: 7 }));
+  await chrome.downloads.onCreated.emit(pdfItem({ id: 1 }));
   await chrome.downloads.onChanged.emit({
     id: 1,
     state: { current: 'complete' },
@@ -165,7 +220,7 @@ test('deletes a completed PDF when its tab closes', async () => {
 test('waits for an in-progress download before deleting', async () => {
   const { chrome, calls, service } = setup();
 
-  await chrome.downloads.onCreated.emit(pdfItem({ id: 2, tabId: 7 }));
+  await chrome.downloads.onCreated.emit(pdfItem({ id: 2 }));
   await chrome.tabs.onRemoved.emit(7);
   await service.flush();
 
@@ -189,7 +244,7 @@ test('waits for an in-progress download before deleting', async () => {
 test('keeps a PDF when the user asks', async () => {
   const { chrome, calls, service } = setup();
 
-  await chrome.downloads.onCreated.emit(pdfItem({ id: 3, tabId: 7 }));
+  await chrome.downloads.onCreated.emit(pdfItem({ id: 3 }));
   const response = await sendMessage(chrome, { type: 'KEEP_DOWNLOAD', downloadId: 3 });
   await service.flush();
 
@@ -201,7 +256,7 @@ test('keeps a PDF when the user asks', async () => {
 test('keeps one PDF from a closed tab before completion', async () => {
   const { chrome, calls, service } = setup();
 
-  await chrome.downloads.onCreated.emit(pdfItem({ id: 4, tabId: 7 }));
+  await chrome.downloads.onCreated.emit(pdfItem({ id: 4 }));
   await chrome.tabs.onRemoved.emit(7);
   await sendMessage(chrome, { type: 'KEEP_DOWNLOAD', downloadId: 4 });
   await chrome.downloads.onChanged.emit({
@@ -218,9 +273,9 @@ test('keeps one PDF from a closed tab before completion', async () => {
 test('deletes all PDFs from one tab and none from another', async () => {
   const { chrome, calls, service } = setup();
 
-  await chrome.downloads.onCreated.emit(pdfItem({ id: 5, tabId: 7 }));
-  await chrome.downloads.onCreated.emit(pdfItem({ id: 6, tabId: 7 }));
-  await chrome.downloads.onCreated.emit(pdfItem({ id: 7, tabId: 8 }));
+  await chrome.downloads.onCreated.emit(pdfItem({ id: 5 }));
+  await chrome.downloads.onCreated.emit(pdfItem({ id: 6 }));
+  await chrome.downloads.onCreated.emit(pdfItem({ id: 7, referrer: SECOND_PAGE_URL }));
   for (const id of [5, 6, 7]) {
     await chrome.downloads.onChanged.emit({ id, state: { current: 'complete' } });
   }
@@ -245,7 +300,7 @@ test('ignores tab closure with no tracked PDFs', async () => {
 test('does not delete a file that is still unmarked', async () => {
   const { chrome, calls, service } = setup();
 
-  await chrome.downloads.onCreated.emit(pdfItem({ id: 8, tabId: 7 }));
+  await chrome.downloads.onCreated.emit(pdfItem({ id: 8 }));
   await chrome.downloads.onChanged.emit({ id: 8, state: { current: 'complete' } });
   await service.flush();
 
@@ -256,7 +311,7 @@ test('does not delete a file that is still unmarked', async () => {
 test('treats a missing file as already deleted', async () => {
   const { chrome, calls, service } = setup({ removeFileError: new Error('File not found') });
 
-  await chrome.downloads.onCreated.emit(pdfItem({ id: 9, tabId: 7 }));
+  await chrome.downloads.onCreated.emit(pdfItem({ id: 9 }));
   await chrome.downloads.onChanged.emit({ id: 9, state: { current: 'complete' } });
   await chrome.tabs.onRemoved.emit(7);
   await service.flush();
@@ -268,7 +323,7 @@ test('treats a missing file as already deleted', async () => {
 test('retains tracking on other removal errors', async () => {
   const { chrome, calls, service } = setup({ removeFileError: new Error('Access denied') });
 
-  await chrome.downloads.onCreated.emit(pdfItem({ id: 9, tabId: 7 }));
+  await chrome.downloads.onCreated.emit(pdfItem({ id: 9 }));
   await chrome.downloads.onChanged.emit({ id: 9, state: { current: 'complete' } });
   await chrome.tabs.onRemoved.emit(7);
   await service.flush();
@@ -281,7 +336,7 @@ test('retains tracking on other removal errors', async () => {
 test('GET_STATE returns current state', async () => {
   const { chrome, service } = setup();
 
-  await chrome.downloads.onCreated.emit(pdfItem({ id: 10, tabId: 7 }));
+  await chrome.downloads.onCreated.emit(pdfItem({ id: 10 }));
   const response = await sendMessage(chrome, { type: 'GET_STATE' });
 
   assert.equal(response.ok, true);

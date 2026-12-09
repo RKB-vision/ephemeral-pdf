@@ -17,7 +17,7 @@
 - No `host_permissions`, no content scripts.
 - State key: `ephemeralPdfState` in `chrome.storage.session`.
 - Runtime code has zero npm dependencies.
-- Track only PDFs with a valid `tabId >= 0`.
+- Track only PDFs attributable to exactly one open tab: its `referrer` must match one tab's `url` or `pendingUrl` after fragment normalization.
 - Badge count caps at `99+`; badge color is `#B3261E`.
 - Deletion order: `downloads.removeFile(id)`, then `downloads.erase({ id })`.
 - Popup empty copy: `No temporary PDFs are currently active.`
@@ -25,7 +25,7 @@
 
 ## Review Focus
 
-- A PDF download with no usable tab association must be ignored, not guessed from the active tab.
+- A PDF download with no unambiguous tab association must be ignored, not guessed from the active tab.
 - A tab closed while its PDF is still downloading must cause deletion only after the download completes.
 - Keeping a PDF must remove tracking and leave both the file and history entry intact.
 - A cancelled or interrupted download must be untracked without calling `removeFile`.
@@ -498,7 +498,7 @@ Include:
 - What it does and the tab-close rule.
 - Install steps: `chrome://extensions` → Developer mode → Load unpacked → select this folder.
 - How Keep works.
-- Limitations: only PDFs Chrome associates with a tab; session tracking resets on browser restart; native Chrome download history behavior may vary.
+- Limitations: Chrome does not expose the initiating tab, so attribution requires an unambiguous referrer match; session tracking resets on browser restart; native Chrome download history behavior may vary.
 - Development: `npm test`, `npm run check`, `python3 tools/make-icons.py`.
 
 - [ ] **Step 6: Run all automated checks**
@@ -535,3 +535,16 @@ git commit -m "chore: add manifest, icons, docs, and packaging checks"
 - Type consistency: state functions and service message shapes use numeric `downloadId`, string `tabId` keys, and the same `ephemeralPdfState` key across tasks.
 - Review Focus: each of the five risky inputs has a named test in Task 2 or Task 3.
 - No implementation detail is left as “handle edge cases”; each edge case names its expected behavior and owning test.
+
+## Amendment 2026-12-08: Tab attribution
+
+Verification with Chrome 158 showed that `downloads.DownloadItem` has no
+`tabId` field, so the original "track only items with `tabId >= 0`" rule made
+the extension track nothing. The approved fix, reflected in the design and
+README, resolves the tab when the download is created by matching
+`DownloadItem.referrer` against open tab `url`/`pendingUrl` values. Exactly one
+match is required; missing, non-web, zero, or multiple matches are ignored. When
+a cross-origin download exposes only an origin-only referrer, a single tab on
+that origin is matched. This uses no new permissions and no content scripts.
+`lib/tab-match.js` owns the matching rule, `lib/service.js` resolves the tab,
+and `tests/tab-match.test.js` plus the service tests cover it.
