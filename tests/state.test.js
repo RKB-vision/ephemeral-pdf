@@ -9,6 +9,7 @@ import {
   isPdfDownload,
   markComplete,
   markTabClosed,
+  markViewerOpened,
   normalizeState,
   removeDownload,
   trackDownload,
@@ -150,4 +151,47 @@ test('normalizes missing or corrupt state', () => {
   assert.deepEqual(normalizeState(null), expected);
   assert.deepEqual(normalizeState({}), expected);
   assert.deepEqual(normalizeState({ pdfs: null }), expected);
+});
+
+test('normalizes viewer tabs to an empty list', () => {
+  const state = normalizeState({ pdfs: { 1: { downloadId: 1, tabId: 7 } } });
+  assert.deepEqual(state.pdfs['1'].viewerTabIds, []);
+});
+
+test('records a viewer tab idempotently and cancels a pending deletion', () => {
+  let state = trackDownload(emptyState(), pdfItem({ id: 1, tabId: 7 }), 100);
+  state = { ...state, pdfs: { 1: { ...state.pdfs['1'], deleteWhenComplete: true } } };
+  state = markViewerOpened(state, 1, 99);
+  assert.deepEqual(state.pdfs['1'].viewerTabIds, [99]);
+  assert.equal(state.pdfs['1'].deleteWhenComplete, false);
+  assert.equal(markViewerOpened(state, 1, 99), state);
+});
+
+test('closing a viewer keeps the PDF while other viewers remain', () => {
+  let state = trackDownload(emptyState(), pdfItem({ id: 1, tabId: 7 }), 100);
+  state = markViewerOpened(state, 1, 99);
+  state = markViewerOpened(state, 1, 100);
+  state = markTabClosed(state, 99);
+  assert.deepEqual(state.pdfs['1'].viewerTabIds, [100]);
+  assert.equal(state.pdfs['1'].deleteWhenComplete, false);
+});
+
+test('closing the last viewer marks the PDF for deletion', () => {
+  let state = trackDownload(emptyState(), pdfItem({ id: 1, tabId: 7 }), 100);
+  state = markViewerOpened(state, 1, 99);
+  state = markTabClosed(state, 99);
+  assert.deepEqual(state.pdfs['1'].viewerTabIds, []);
+  assert.equal(state.pdfs['1'].deleteWhenComplete, true);
+});
+
+test('closing the originating tab is ignored while a viewer is open', () => {
+  let state = trackDownload(emptyState(), pdfItem({ id: 1, tabId: 7 }), 100);
+  state = markViewerOpened(state, 1, 99);
+  assert.equal(markTabClosed(state, 7), state);
+});
+
+test('entries without viewers keep the originating-tab rule', () => {
+  let state = trackDownload(emptyState(), pdfItem({ id: 1, tabId: 7 }), 100);
+  state = markTabClosed(state, 7);
+  assert.equal(state.pdfs['1'].deleteWhenComplete, true);
 });
