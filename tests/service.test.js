@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createService } from '../lib/service.js';
-import { emptyState, trackDownload } from '../lib/state.js';
+import { emptyState, markComplete, trackDownload } from '../lib/state.js';
 import { createFakeChrome } from './helpers/fake-chrome.js';
 
 const STATE_KEY = 'ephemeralPdfState';
 const PAGE_URL = 'https://example.com/page';
 const SECOND_PAGE_URL = 'https://example.com/other';
+const FILE_URL = 'file:///Users/test/Downloads/report.pdf';
 const DEFAULT_TABS = [
   { id: 7, url: PAGE_URL },
   { id: 8, url: SECOND_PAGE_URL },
@@ -26,6 +27,18 @@ function pdfItem(overrides = {}) {
 
 function seededItem(overrides = {}) {
   return { ...pdfItem(overrides), tabId: 7 };
+}
+
+function seedState(options = {}) {
+  let state = trackDownload(emptyState(), seededItem({ id: 1, ...options.item }), 100);
+  if (!options.inProgress) {
+    state = markComplete(state, 1, '/Users/test/Downloads/report.pdf');
+  }
+  return state;
+}
+
+function emitViewer(chrome, tabId, url = FILE_URL) {
+  return chrome.tabs.onUpdated.emit(tabId, { url }, { url });
 }
 
 function setup(options = {}) {
@@ -378,5 +391,107 @@ test('ignores malformed messages', async () => {
   await service.flush();
 
   assert.deepEqual(results, [false]);
+  assert.deepEqual(await service.getState(), emptyState());
+});
+
+test('keeps a PDF when its origin tab closes after a viewer opens', async () => {
+  const { chrome, calls, service } = setup({
+    storageData: { [STATE_KEY]: seedState() },
+  });
+
+  await emitViewer(chrome, 99);
+  await chrome.tabs.onRemoved.emit(7);
+  await service.flush();
+
+  const state = await service.getState();
+  assert.deepEqual(calls.removeFile, []);
+  assert.equal(state.pdfs['1'].deleteWhenComplete, false);
+  assert.deepEqual(state.pdfs['1'].viewerTabIds, [99]);
+});
+
+test('deletes a PDF when its last viewer tab closes', async () => {
+  const { chrome, calls, service } = setup({
+    storageData: { [STATE_KEY]: seedState() },
+  });
+
+  await emitViewer(chrome, 99);
+  await chrome.tabs.onRemoved.emit(99);
+  await service.flush();
+
+  assert.deepEqual(calls.removeFile, [1]);
+  assert.deepEqual(calls.erase, [{ id: 1 }]);
+  assert.deepEqual(await service.getState(), emptyState());
+});
+
+test('waits for every viewer tab of the same PDF', async () => {
+  const { chrome, calls, service } = setup({
+    storageData: { [STATE_KEY]: seedState() },
+  });
+
+  await emitViewer(chrome, 99);
+  await emitViewer(chrome, 100);
+  await chrome.tabs.onRemoved.emit(99);
+  await service.flush();
+  assert.deepEqual(calls.removeFile, []);
+
+  await chrome.tabs.onRemoved.emit(100);
+  await service.flush();
+  assert.deepEqual(calls.removeFile, [1]);
+  assert.deepEqual(await service.getState(), emptyState());
+});
+
+test('cancels pending deletion when a viewer opens mid-download', async () => {
+  const { chrome, calls, service } = setup({
+    storageData: { [STATE_KEY]: seedState({ inProgress: true }) },
+  });
+
+  await chrome.tabs.onRemoved.emit(7);
+  await emitViewer(chrome, 99);
+  await chrome.downloads.onChanged.emit({
+    id: 1,
+    state: { current: 'complete' },
+    filename: { current: '/Users/test/Downloads/report.pdf' },
+  });
+  await service.flush();
+
+  let state = await service.getState();
+  assert.deepEqual(calls.removeFile, []);
+  assert.equal(state.pdfs['1'].deleteWhenComplete, false);
+
+  await chrome.tabs.onRemoved.emit(99);
+  await service.flush();
+
+  state = await service.getState();
+  assert.deepEqual(calls.removeFile, [1]);
+  assert.deepEqual(state, emptyState());
+});
+
+test('ignores non-file URLs and unrelated paths', async () => {
+  const { chrome, service } = setup({
+    storageData: { [STATE_KEY]: seedState() },
+  });
+
+  await emitViewer(chrome, 99, 'https://example.com/Users/test/Downloads/report.pdf');
+  await emitViewer(chrome, 100, 'file:///tmp/other.pdf');
+  await service.flush();
+
+  const state = await service.getState();
+  assert.deepEqual(state.pdfs['1'].viewerTabIds, []);
+  assert.equal(state.pdfs['1'].deleteWhenComplete, false);
+});
+
+test('a kept PDF is not associated with a later viewer tab', async () => {
+  const { chrome, calls, service } = setup({
+    storageData: { [STATE_KEY]: seedState() },
+  });
+
+  const response = await sendMessage(chrome, { type: 'KEEP_DOWNLOAD', downloadId: 1 });
+  assert.equal(response.ok, true);
+
+  await emitViewer(chrome, 99);
+  await chrome.tabs.onRemoved.emit(99);
+  await service.flush();
+
+  assert.deepEqual(calls.removeFile, []);
   assert.deepEqual(await service.getState(), emptyState());
 });

@@ -62,6 +62,7 @@ export function createFakeChrome(options = {}) {
     downloads,
     tabs: {
       onRemoved: createEvent(),
+      onUpdated: createEvent(),
       async query(query) {
         calls.tabsQuery.push(query);
         return options.tabs ?? [];
