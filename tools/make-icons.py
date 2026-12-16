@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate Ephemeral PDF icons without runtime dependencies."""
+"""Generate Ephemeral Files icons without runtime dependencies."""
 
 from pathlib import Path
 
@@ -54,7 +54,7 @@ def draw_icon():
         fill=FOLD,
     )
 
-    label = "PDF"
+    label = "FILE"
     label_font = font(92)
     box = draw.textbbox((0, 0), label, font=label_font)
     text_width = box[2] - box[0]
