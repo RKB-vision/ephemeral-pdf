@@ -16,15 +16,17 @@ test('rejects non-file and malformed URLs', () => {
   assert.equal(filePathFromUrl(undefined), null);
 });
 
-test('finds the one tracked download matching a file URL', () => {
+test('finds the one tracked PDF matching a file URL', () => {
   const state = {
     pdfs: {
-      1: { downloadId: 1, completed: true, filename: '/Users/test/Downloads/report.pdf' },
-      2: { downloadId: 2, completed: true, filename: '/Users/test/Downloads/other.pdf' },
-      3: { downloadId: 3, completed: false, filename: '/Users/test/Downloads/in-progress.pdf' },
+      1: { downloadId: 1, kind: 'pdf', completed: true, filename: '/Users/test/Downloads/report.pdf' },
+      2: { downloadId: 2, kind: 'pdf', completed: true, filename: '/Users/test/Downloads/other.pdf' },
+      3: { downloadId: 3, kind: 'pdf', completed: false, filename: '/Users/test/Downloads/in-progress.pdf' },
+      4: { downloadId: 4, kind: 'docx', completed: true, filename: '/Users/test/Downloads/notes.docx' },
     },
   };
   assert.equal(findViewerDownload(state, 'file:///Users/test/Downloads/report.pdf'), 1);
   assert.equal(findViewerDownload(state, 'file:///Users/test/Downloads/in-progress.pdf'), 3);
   assert.equal(findViewerDownload(state, 'file:///Users/test/Downloads/missing.pdf'), null);
+  assert.equal(findViewerDownload(state, 'file:///Users/test/Downloads/notes.docx'), null);
 });

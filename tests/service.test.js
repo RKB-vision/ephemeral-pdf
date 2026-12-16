@@ -9,6 +9,9 @@ const STATE_KEY = 'ephemeralPdfState';
 const PAGE_URL = 'https://example.com/page';
 const SECOND_PAGE_URL = 'https://example.com/other';
 const FILE_URL = 'file:///Users/test/Downloads/report.pdf';
+const DOCX_MIME =
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const DOCX_FILE_URL = 'file:///Users/test/Downloads/notes.docx';
 const DEFAULT_TABS = [
   { id: 7, url: PAGE_URL },
   { id: 8, url: SECOND_PAGE_URL },
@@ -25,8 +28,30 @@ function pdfItem(overrides = {}) {
   };
 }
 
+function docxItem(overrides = {}) {
+  return {
+    id: 1,
+    referrer: PAGE_URL,
+    mime: DOCX_MIME,
+    filename: '/Users/test/Downloads/notes.docx',
+    ...overrides,
+  };
+}
+
 function seededItem(overrides = {}) {
   return { ...pdfItem(overrides), tabId: 7 };
+}
+
+function seededDocxItem(overrides = {}) {
+  return { ...docxItem(overrides), tabId: 7 };
+}
+
+function seedDocxState(options = {}) {
+  let state = trackDownload(emptyState(), seededDocxItem({ id: 1, ...options.item }), 100);
+  if (!options.inProgress) {
+    state = markComplete(state, 1, '/Users/test/Downloads/notes.docx');
+  }
+  return state;
 }
 
 function seedState(options = {}) {
@@ -517,6 +542,115 @@ test('navigating a viewer to another tracked PDF switches the trigger', async ()
   const state = await service.getState();
   assert.equal(state.pdfs['2'].viewerTabIds[0], 99);
   assert.equal(state.pdfs['2'].deleteWhenComplete, false);
+});
+
+test('tracks DOCX by MIME and by extension', async () => {
+  const { chrome, calls, service } = setup();
+
+  await chrome.downloads.onCreated.emit(docxItem({ id: 1 }));
+  await chrome.downloads.onCreated.emit(
+    docxItem({ id: 2, mime: 'application/octet-stream', filename: '/tmp/notes.DOCX' }),
+  );
+  await chrome.downloads.onCreated.emit(
+    docxItem({ id: 3, mime: 'application/msword', filename: '/tmp/legacy.doc' }),
+  );
+  await service.flush();
+
+  const state = await service.getState();
+  assert.deepEqual(Object.keys(state.pdfs).sort(), ['1', '2']);
+  assert.equal(state.pdfs['1'].kind, 'docx');
+  assert.equal(state.pdfs['1'].tabId, 7);
+  assert.equal(state.pdfs['2'].kind, 'docx');
+  assert.deepEqual(calls.badgeText.at(-1), { text: '2' });
+});
+
+test('deletes a completed DOCX when its originating tab closes', async () => {
+  const { chrome, calls, service } = setup();
+
+  await chrome.downloads.onCreated.emit(docxItem({ id: 1 }));
+  await chrome.downloads.onChanged.emit({
+    id: 1,
+    state: { current: 'complete' },
+    filename: { current: '/tmp/notes.docx' },
+  });
+  await chrome.tabs.onRemoved.emit(7);
+  await service.flush();
+
+  assert.deepEqual(calls.removeFile, [1]);
+  assert.deepEqual(calls.erase, [{ id: 1 }]);
+  assert.deepEqual(await service.getState(), emptyState());
+});
+
+test('waits for an in-progress DOCX before deleting', async () => {
+  const { chrome, calls, service } = setup();
+
+  await chrome.downloads.onCreated.emit(docxItem({ id: 2 }));
+  await chrome.tabs.onRemoved.emit(7);
+  await service.flush();
+
+  let state = await service.getState();
+  assert.equal(state.pdfs['2'].deleteWhenComplete, true);
+  assert.deepEqual(calls.removeFile, []);
+
+  await chrome.downloads.onChanged.emit({
+    id: 2,
+    state: { current: 'complete' },
+    filename: { current: '/tmp/notes.docx' },
+  });
+  await service.flush();
+
+  assert.deepEqual(calls.removeFile, [2]);
+  assert.deepEqual(calls.erase, [{ id: 2 }]);
+  assert.deepEqual(await service.getState(), emptyState());
+});
+
+test('keeps a DOCX when the user asks', async () => {
+  const { chrome, calls, service } = setup();
+
+  await chrome.downloads.onCreated.emit(docxItem({ id: 3 }));
+  const response = await sendMessage(chrome, { type: 'KEEP_DOWNLOAD', downloadId: 3 });
+  await service.flush();
+
+  assert.equal(response.ok, true);
+  assert.deepEqual(calls.removeFile, []);
+  assert.deepEqual(await service.getState(), emptyState());
+});
+
+test('a DOCX file tab does not replace the originating-tab rule', async () => {
+  const { chrome, calls, service } = setup({
+    storageData: { [STATE_KEY]: seedDocxState() },
+  });
+
+  await emitViewer(chrome, 99, DOCX_FILE_URL);
+  let state = await service.getState();
+  assert.deepEqual(state.pdfs['1'].viewerTabIds, []);
+
+  await chrome.tabs.onRemoved.emit(7);
+  await service.flush();
+
+  assert.deepEqual(calls.removeFile, [1]);
+  assert.deepEqual(calls.erase, [{ id: 1 }]);
+  assert.deepEqual(await service.getState(), emptyState());
+});
+
+test('closing a shared tab deletes its DOCX while a PDF stays open in a viewer', async () => {
+  const { chrome, calls, service } = setup();
+
+  await chrome.downloads.onCreated.emit(pdfItem({ id: 1 }));
+  await chrome.downloads.onCreated.emit(docxItem({ id: 2 }));
+  for (const id of [1, 2]) {
+    await chrome.downloads.onChanged.emit({ id, state: { current: 'complete' } });
+  }
+  await emitViewer(chrome, 99, FILE_URL);
+  await chrome.tabs.onRemoved.emit(7);
+  await service.flush();
+
+  assert.deepEqual(calls.removeFile, [2]);
+  assert.deepEqual(calls.erase, [{ id: 2 }]);
+  const state = await service.getState();
+  assert.deepEqual(Object.keys(state.pdfs), ['1']);
+  assert.deepEqual(state.pdfs['1'].viewerTabIds, [99]);
+  assert.equal(state.pdfs['1'].deleteWhenComplete, false);
 });
 
 test('a kept PDF is not associated with a later viewer tab', async () => {
