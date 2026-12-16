@@ -156,6 +156,16 @@ test('ignores a PDF with no matching tab', async () => {
   assert.deepEqual(await service.getState(), emptyState());
 });
 
+test('uses file wording in the toolbar title', async () => {
+  const { chrome, calls, service } = setup();
+  await service.flush();
+  assert.deepEqual(calls.title.at(-1), { title: 'Ephemeral Files' });
+
+  await chrome.downloads.onCreated.emit(pdfItem({ id: 1 }));
+  await service.flush();
+  assert.deepEqual(calls.title.at(-1), { title: '1 temporary file — click to keep' });
+});
+
 test('updates the badge when tracking', async () => {
   const { chrome, calls, service } = setup();
 
