@@ -10,7 +10,9 @@ test('manifest describes a minimal MV3 extension', async () => {
   const manifest = JSON.parse(await readFile(path.join(root, 'manifest.json'), 'utf8'));
 
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.name, 'Ephemeral PDF');
+  assert.equal(manifest.name, 'Ephemeral Files');
+  assert.equal(manifest.version, '1.1.0');
+  assert.match(manifest.description, /PDFs and DOCX/);
   assert.equal(manifest.minimum_chrome_version, '102');
   assert.deepEqual([...manifest.permissions].sort(), ['downloads', 'storage', 'tabs']);
   assert.equal(manifest.host_permissions, undefined);

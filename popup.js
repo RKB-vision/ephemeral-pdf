@@ -13,7 +13,7 @@ function showError(message) {
 
 function render(state) {
   const view = buildPopupView(state);
-  const noun = view.count === 1 ? 'temporary PDF' : 'temporary PDFs';
+  const noun = view.count === 1 ? 'temporary file' : 'temporary files';
 
   summaryElement.textContent = view.count === 0 ? 'Nothing pending' : `${view.count} ${noun}`;
   emptyElement.textContent = view.emptyMessage ?? '';
@@ -62,13 +62,13 @@ async function keepDownload(downloadId, button) {
     });
 
     if (!response?.ok) {
-      throw new Error(response?.error || 'Could not keep this PDF.');
+      throw new Error(response?.error || 'Could not keep this file.');
     }
 
     render(normalizeState(response.state));
   } catch (error) {
     button.disabled = false;
-    showError('Could not keep this PDF.');
+    showError('Could not keep this file.');
   }
 }
 
@@ -95,7 +95,7 @@ async function load() {
     summaryElement.textContent = 'Unable to load';
     emptyElement.hidden = true;
     listElement.hidden = true;
-    showError('Could not connect to Ephemeral PDF.');
+    showError('Could not connect to Ephemeral Files.');
   }
 }
 

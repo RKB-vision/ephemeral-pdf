@@ -19,11 +19,21 @@ function pdfItem(overrides = {}) {
   };
 }
 
+function docxItem(overrides = {}) {
+  return {
+    id: 1,
+    tabId: 7,
+    mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    filename: '/Users/test/Downloads/notes.docx',
+    ...overrides,
+  };
+}
+
 test('shows the empty message', () => {
   assert.deepEqual(buildPopupView(emptyState()), {
     count: 0,
     items: [],
-    emptyMessage: 'No temporary PDFs are currently active.',
+    emptyMessage: 'No temporary files are currently active.',
   });
 });
 
@@ -33,7 +43,16 @@ test('extracts the basename from macOS and Windows paths', () => {
 });
 
 test('falls back for an empty filename', () => {
-  assert.equal(displayFilename(''), 'Untitled PDF');
+  assert.equal(displayFilename(''), 'Untitled file');
+});
+
+test('lists DOCX entries with the same status labels', () => {
+  let state = trackDownload(emptyState(), docxItem({ id: 1 }), 100);
+  state = markComplete(state, 1, '/Users/test/Downloads/notes.docx');
+
+  const [item] = buildPopupView(state).items;
+  assert.equal(item.filename, 'notes.docx');
+  assert.equal(item.statusLabel, 'Will be deleted when its tab closes');
 });
 
 test('sorts newest first', () => {
