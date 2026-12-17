@@ -248,7 +248,7 @@ test('caps the badge at 99+', async () => {
   assert.deepEqual(calls.badgeText.at(-1), { text: '99+' });
 });
 
-test('deletes a completed PDF when its tab closes', async () => {
+test('keeps a completed PDF when its source tab closes', async () => {
   const { chrome, calls, service } = setup();
 
   await chrome.downloads.onCreated.emit(pdfItem({ id: 1 }));
@@ -260,22 +260,44 @@ test('deletes a completed PDF when its tab closes', async () => {
   await chrome.tabs.onRemoved.emit(7);
   await service.flush();
 
+  assert.deepEqual(calls.removeFile, []);
+  assert.deepEqual(calls.erase, []);
+  const state = await service.getState();
+  assert.equal(state.pdfs['1'].completed, true);
+  assert.equal(state.pdfs['1'].deleteWhenComplete, false);
+  assert.deepEqual(calls.badgeText.at(-1), { text: '1' });
+});
+
+test('a PDF survives its source tab closing and deletes when a later viewer closes', async () => {
+  const { chrome, calls, service } = setup();
+
+  await chrome.downloads.onCreated.emit(pdfItem({ id: 1 }));
+  await chrome.downloads.onChanged.emit({
+    id: 1,
+    state: { current: 'complete' },
+    filename: { current: '/Users/test/Downloads/report.pdf' },
+  });
+  await chrome.tabs.onRemoved.emit(7);
+  await service.flush();
+
+  let state = await service.getState();
+  assert.deepEqual(calls.removeFile, []);
+  assert.equal(state.pdfs['1'].deleteWhenComplete, false);
+
+  await emitViewer(chrome, 99);
+  await chrome.tabs.onRemoved.emit(99);
+  await service.flush();
+
   assert.deepEqual(calls.removeFile, [1]);
   assert.deepEqual(calls.erase, [{ id: 1 }]);
   assert.deepEqual(await service.getState(), emptyState());
 });
 
-test('waits for an in-progress download before deleting', async () => {
+test('an in-progress PDF is not deleted when its source tab closes', async () => {
   const { chrome, calls, service } = setup();
 
   await chrome.downloads.onCreated.emit(pdfItem({ id: 2 }));
   await chrome.tabs.onRemoved.emit(7);
-  await service.flush();
-
-  let state = await service.getState();
-  assert.equal(state.pdfs['2'].deleteWhenComplete, true);
-  assert.deepEqual(calls.removeFile, []);
-
   await chrome.downloads.onChanged.emit({
     id: 2,
     state: { current: 'complete' },
@@ -283,8 +305,35 @@ test('waits for an in-progress download before deleting', async () => {
   });
   await service.flush();
 
-  assert.deepEqual(calls.removeFile, [2]);
-  assert.deepEqual(calls.erase, [{ id: 2 }]);
+  assert.deepEqual(calls.removeFile, []);
+  assert.deepEqual(calls.erase, []);
+  const state = await service.getState();
+  assert.equal(state.pdfs['2'].completed, true);
+  assert.equal(state.pdfs['2'].deleteWhenComplete, false);
+});
+
+test('waits for an in-progress PDF to finish before deleting after its viewer closes', async () => {
+  const { chrome, calls, service } = setup({
+    storageData: { [STATE_KEY]: seedState({ inProgress: true }) },
+  });
+
+  await emitViewer(chrome, 99);
+  await chrome.tabs.onRemoved.emit(99);
+  await service.flush();
+
+  let state = await service.getState();
+  assert.equal(state.pdfs['1'].deleteWhenComplete, true);
+  assert.deepEqual(calls.removeFile, []);
+
+  await chrome.downloads.onChanged.emit({
+    id: 1,
+    state: { current: 'complete' },
+    filename: { current: '/tmp/report.pdf' },
+  });
+  await service.flush();
+
+  assert.deepEqual(calls.removeFile, [1]);
+  assert.deepEqual(calls.erase, [{ id: 1 }]);
   state = await service.getState();
   assert.deepEqual(state, emptyState());
 });
@@ -301,38 +350,48 @@ test('keeps a PDF when the user asks', async () => {
   assert.deepEqual(calls.removeFile, []);
 });
 
-test('keeps one PDF from a closed tab before completion', async () => {
-  const { chrome, calls, service } = setup();
+test('keeps an in-progress PDF whose viewer tab closed before completion', async () => {
+  const { chrome, calls, service } = setup({
+    storageData: { [STATE_KEY]: seedState({ inProgress: true }) },
+  });
 
-  await chrome.downloads.onCreated.emit(pdfItem({ id: 4 }));
-  await chrome.tabs.onRemoved.emit(7);
-  await sendMessage(chrome, { type: 'KEEP_DOWNLOAD', downloadId: 4 });
+  await emitViewer(chrome, 99);
+  await chrome.tabs.onRemoved.emit(99);
+  const response = await sendMessage(chrome, { type: 'KEEP_DOWNLOAD', downloadId: 1 });
   await chrome.downloads.onChanged.emit({
-    id: 4,
+    id: 1,
     state: { current: 'complete' },
     filename: { current: '/tmp/four.pdf' },
   });
   await service.flush();
 
+  assert.equal(response.ok, true);
   assert.deepEqual(calls.removeFile, []);
   assert.deepEqual(await service.getState(), emptyState());
 });
 
-test('deletes all PDFs from one tab and none from another', async () => {
+test('closing a source tab deletes its DOCX files and leaves its PDFs tracked', async () => {
   const { chrome, calls, service } = setup();
 
   await chrome.downloads.onCreated.emit(pdfItem({ id: 5 }));
   await chrome.downloads.onCreated.emit(pdfItem({ id: 6 }));
   await chrome.downloads.onCreated.emit(pdfItem({ id: 7, referrer: SECOND_PAGE_URL }));
-  for (const id of [5, 6, 7]) {
+  await chrome.downloads.onCreated.emit(docxItem({ id: 8 }));
+  await chrome.downloads.onCreated.emit(docxItem({ id: 9 }));
+  await chrome.downloads.onCreated.emit(docxItem({ id: 10, referrer: SECOND_PAGE_URL }));
+  for (const id of [5, 6, 7, 8, 9, 10]) {
     await chrome.downloads.onChanged.emit({ id, state: { current: 'complete' } });
   }
   await chrome.tabs.onRemoved.emit(7);
   await service.flush();
 
-  assert.deepEqual(calls.removeFile, [5, 6]);
+  assert.deepEqual(calls.removeFile, [8, 9]);
+  assert.deepEqual(calls.erase, [{ id: 8 }, { id: 9 }]);
   const state = await service.getState();
-  assert.deepEqual(Object.keys(state.pdfs), ['7']);
+  assert.deepEqual(Object.keys(state.pdfs).sort(), ['10', '5', '6', '7']);
+  assert.equal(state.pdfs['5'].deleteWhenComplete, false);
+  assert.equal(state.pdfs['6'].deleteWhenComplete, false);
+  assert.equal(state.pdfs['10'].deleteWhenComplete, false);
 });
 
 test('ignores tab closure with no tracked PDFs', async () => {
@@ -356,25 +415,27 @@ test('does not delete a file that is still unmarked', async () => {
   assert.equal((await service.getState()).pdfs['8'].completed, true);
 });
 
-test('treats a missing file as already deleted', async () => {
-  const { chrome, calls, service } = setup({ removeFileError: new Error('File not found') });
+test('treats a missing PDF as already deleted when its viewer closes', async () => {
+  const { chrome, calls, service } = setup({
+    storageData: { [STATE_KEY]: seedState() },
+    removeFileError: new Error('File not found'),
+  });
 
-  await chrome.downloads.onCreated.emit(pdfItem({ id: 9 }));
-  await chrome.downloads.onChanged.emit({ id: 9, state: { current: 'complete' } });
-  await chrome.tabs.onRemoved.emit(7);
+  await emitViewer(chrome, 99);
+  await chrome.tabs.onRemoved.emit(99);
   await service.flush();
 
-  assert.deepEqual(calls.erase, [{ id: 9 }]);
+  assert.deepEqual(calls.erase, [{ id: 1 }]);
   assert.deepEqual(await service.getState(), emptyState());
 });
 
-test('keeps deleting other PDFs when erasing one fails', async () => {
+test('keeps deleting other DOCX files when erasing one fails', async () => {
   const { chrome, calls, service } = setup({
     eraseError: (id) => (id === 5 ? new Error('erase failed') : null),
   });
 
-  await chrome.downloads.onCreated.emit(pdfItem({ id: 5 }));
-  await chrome.downloads.onCreated.emit(pdfItem({ id: 6 }));
+  await chrome.downloads.onCreated.emit(docxItem({ id: 5 }));
+  await chrome.downloads.onCreated.emit(docxItem({ id: 6 }));
   for (const id of [5, 6]) {
     await chrome.downloads.onChanged.emit({ id, state: { current: 'complete' } });
   }
@@ -387,10 +448,10 @@ test('keeps deleting other PDFs when erasing one fails', async () => {
   assert.deepEqual(calls.badgeText.at(-1), { text: '' });
 });
 
-test('retains tracking on other removal errors', async () => {
+test('retains DOCX tracking on other removal errors', async () => {
   const { chrome, calls, service } = setup({ removeFileError: new Error('Access denied') });
 
-  await chrome.downloads.onCreated.emit(pdfItem({ id: 9 }));
+  await chrome.downloads.onCreated.emit(docxItem({ id: 9 }));
   await chrome.downloads.onChanged.emit({ id: 9, state: { current: 'complete' } });
   await chrome.tabs.onRemoved.emit(7);
   await service.flush();
@@ -480,8 +541,13 @@ test('cancels pending deletion when a viewer opens mid-download', async () => {
     storageData: { [STATE_KEY]: seedState({ inProgress: true }) },
   });
 
-  await chrome.tabs.onRemoved.emit(7);
   await emitViewer(chrome, 99);
+  await chrome.tabs.onRemoved.emit(99);
+  await service.flush();
+  let state = await service.getState();
+  assert.equal(state.pdfs['1'].deleteWhenComplete, true);
+
+  await emitViewer(chrome, 100);
   await chrome.downloads.onChanged.emit({
     id: 1,
     state: { current: 'complete' },
@@ -489,11 +555,12 @@ test('cancels pending deletion when a viewer opens mid-download', async () => {
   });
   await service.flush();
 
-  let state = await service.getState();
+  state = await service.getState();
   assert.deepEqual(calls.removeFile, []);
   assert.equal(state.pdfs['1'].deleteWhenComplete, false);
+  assert.deepEqual(state.pdfs['1'].viewerTabIds, [100]);
 
-  await chrome.tabs.onRemoved.emit(99);
+  await chrome.tabs.onRemoved.emit(100);
   await service.flush();
 
   state = await service.getState();

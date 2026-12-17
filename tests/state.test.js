@@ -161,11 +161,11 @@ test('removes interrupted downloads', () => {
   assert.deepEqual(Object.keys(state.pdfs), ['2']);
 });
 
-test('marks every PDF from a closed tab for deletion', () => {
+test('marks every DOCX from a closed tab for deletion', () => {
   let state = emptyState();
-  state = trackDownload(state, pdfItem({ id: 1, tabId: 7 }), 100);
-  state = trackDownload(state, pdfItem({ id: 2, tabId: 7 }), 101);
-  state = trackDownload(state, pdfItem({ id: 3, tabId: 8 }), 102);
+  state = trackDownload(state, docxItem({ id: 1, tabId: 7 }), 100);
+  state = trackDownload(state, docxItem({ id: 2, tabId: 7 }), 101);
+  state = trackDownload(state, docxItem({ id: 3, tabId: 8 }), 102);
 
   state = markTabClosed(state, 7);
 
@@ -174,12 +174,24 @@ test('marks every PDF from a closed tab for deletion', () => {
   assert.equal(state.pdfs['3'].deleteWhenComplete, false);
 });
 
-test('returns only completed downloads marked for deletion', () => {
+test('closing the source tab leaves PDFs tracked and undeleted', () => {
   let state = emptyState();
   state = trackDownload(state, pdfItem({ id: 1, tabId: 7 }), 100);
-  state = trackDownload(state, pdfItem({ id: 2, tabId: 9 }), 101);
+  state = trackDownload(state, pdfItem({ id: 2, tabId: 7 }), 101);
+  state = markComplete(state, 1);
+  state = markComplete(state, 2);
+
+  assert.equal(markTabClosed(state, 7), state);
+  assert.equal(state.pdfs['1'].deleteWhenComplete, false);
+  assert.equal(state.pdfs['2'].deleteWhenComplete, false);
+});
+
+test('returns only completed downloads marked for deletion', () => {
+  let state = emptyState();
+  state = trackDownload(state, docxItem({ id: 1, tabId: 7 }), 100);
+  state = trackDownload(state, docxItem({ id: 2, tabId: 9 }), 101);
   state = trackDownload(state, pdfItem({ id: 3, tabId: 8 }), 102);
-  state = trackDownload(state, pdfItem({ id: 4, tabId: 7 }), 103);
+  state = trackDownload(state, docxItem({ id: 4, tabId: 7 }), 103);
 
   state = markComplete(state, 1);
   state = markComplete(state, 2);
@@ -187,7 +199,7 @@ test('returns only completed downloads marked for deletion', () => {
   state = markTabClosed(state, 7);
   state = markTabClosed(state, 8);
 
-  assert.deepEqual(getReadyDeletions(state), [1, 3]);
+  assert.deepEqual(getReadyDeletions(state), [1]);
 });
 
 test('sorts tracked downloads newest first', () => {
@@ -275,8 +287,13 @@ test('leaving one viewer keeps other viewers and does not mark for deletion', ()
   assert.equal(state.pdfs['1'].deleteWhenComplete, false);
 });
 
-test('entries without viewers keep the originating-tab rule', () => {
+test('a PDF survives its source tab closing and deletes when a later viewer closes', () => {
   let state = trackDownload(emptyState(), pdfItem({ id: 1, tabId: 7 }), 100);
+  state = markComplete(state, 1);
   state = markTabClosed(state, 7);
+  assert.equal(state.pdfs['1'].deleteWhenComplete, false);
+
+  state = markViewerOpened(state, 1, 99);
+  state = markTabClosed(state, 99);
   assert.equal(state.pdfs['1'].deleteWhenComplete, true);
 });

@@ -11,7 +11,7 @@ test('manifest describes a minimal MV3 extension', async () => {
 
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.name, 'Ephemeral Files');
-  assert.equal(manifest.version, '1.1.0');
+  assert.equal(manifest.version, '1.1.1');
   assert.match(manifest.description, /PDFs and DOCX/);
   assert.equal(manifest.minimum_chrome_version, '102');
   assert.deepEqual([...manifest.permissions].sort(), ['downloads', 'storage', 'tabs']);

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Ephemeral Files",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Deletes downloaded PDFs and DOCX files when you finish with them unless you choose to keep them.",
   "minimum_chrome_version": "102",
   "permissions": ["downloads", "tabs", "storage"],
