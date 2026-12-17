@@ -6,6 +6,7 @@ import {
   emptyState,
   markComplete,
   markTabClosed,
+  markViewerOpened,
   trackDownload,
 } from '../lib/state.js';
 
@@ -46,13 +47,13 @@ test('falls back for an empty filename', () => {
   assert.equal(displayFilename(''), 'Untitled file');
 });
 
-test('lists DOCX entries with the same status labels', () => {
+test('labels a DOCX with its download-tab deletion trigger', () => {
   let state = trackDownload(emptyState(), docxItem({ id: 1 }), 100);
   state = markComplete(state, 1, '/Users/test/Downloads/notes.docx');
 
   const [item] = buildPopupView(state).items;
   assert.equal(item.filename, 'notes.docx');
-  assert.equal(item.statusLabel, 'Will be deleted when its tab closes');
+  assert.equal(item.statusLabel, 'Will be deleted when its download tab closes');
 });
 
 test('sorts newest first', () => {
@@ -66,22 +67,34 @@ test('sorts newest first', () => {
   );
 });
 
-test('labels download states', () => {
+test('labels PDF download states', () => {
   let downloading = trackDownload(emptyState(), pdfItem({ id: 1 }), 100);
   assert.equal(buildPopupView(downloading).items[0].statusLabel, 'Downloading…');
 
-  let complete = markComplete(downloading, 1);
+  const complete = markComplete(downloading, 1);
   assert.equal(
     buildPopupView(complete).items[0].statusLabel,
-    'Will be deleted when its tab closes',
+    'Will be deleted when its viewer tab closes',
   );
 
-  const closing = markTabClosed(complete, 7);
+  const viewing = markViewerOpened(complete, 1, 99);
+  const closing = markTabClosed(viewing, 99);
   assert.equal(buildPopupView(closing).items[0].statusLabel, 'Deleting…');
 });
 
-test('labels a closed tab during download', () => {
+test('a PDF from a closed source tab still uses the viewer-tab label', () => {
   let state = trackDownload(emptyState(), pdfItem({ id: 1 }), 100);
+  state = markComplete(state, 1);
+  state = markTabClosed(state, 7);
+
+  assert.equal(
+    buildPopupView(state).items[0].statusLabel,
+    'Will be deleted when its viewer tab closes',
+  );
+});
+
+test('labels a DOCX whose download tab closed during download', () => {
+  let state = trackDownload(emptyState(), docxItem({ id: 1 }), 100);
   state = markTabClosed(state, 7);
 
   assert.equal(
